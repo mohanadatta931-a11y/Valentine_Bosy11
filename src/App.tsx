@@ -2,7 +2,6 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Play, Pause, Heart, Sparkles, Flower2, Music, Gift, ArrowRight } from 'lucide-react';
 import {
   AUDIO_SRC,
-  AUDIO_FALLBACK_SRC,
   VISUAL_ASSETS,
   BOUQUET_OPTIONS,
   BouquetOption,
@@ -17,176 +16,61 @@ export default function App() {
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [petalBurstKey, setPetalBurstKey] = useState<number>(0);
   const [ribbonUntied, setRibbonUntied] = useState<boolean>(false);
-  const [needsMobileTap, setNeedsMobileTap] = useState<boolean>(false);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const audioCtxRef = useRef<AudioContext | null>(null);
-  const prebufferedBlobUrlRef = useRef<string | null>(null);
-  const hasStartedFromZeroRef = useRef<boolean>(false);
-  const lastStartTimestampRef = useRef<number>(0);
+  const hasAutoStartedRef = useRef<boolean>(false);
+  const isEmbedded = typeof window !== 'undefined' && window.self !== window.top;
 
-  // Pre-buffer the entire MP3 into memory on mount so mobile networks never stall on the first 0.5s
-  useEffect(() => {
-    let revokedUrl: string | null = null;
-    let cancelled = false;
-
-    const preloadSongIntoMemory = async () => {
-      for (const url of [AUDIO_SRC, AUDIO_FALLBACK_SRC]) {
-        try {
-          const res = await fetch(url);
-          if (!res.ok) continue;
-          const buf = await res.arrayBuffer();
-          if (cancelled || buf.byteLength < 1000) continue;
-          const blob = new Blob([buf], { type: 'audio/mpeg' });
-          revokedUrl = URL.createObjectURL(blob);
-          prebufferedBlobUrlRef.current = revokedUrl;
-          // If audio hasn't started yet, point it to the in-memory pre-buffered Blob URL
-          if (audioRef.current && audioRef.current.paused && !hasStartedFromZeroRef.current) {
-            audioRef.current.src = revokedUrl;
-            audioRef.current.load();
-          }
-          break;
-        } catch {
-          // Try next candidate
-        }
-      }
-    };
-
-    preloadSongIntoMemory();
-
-    return () => {
-      cancelled = true;
-      if (revokedUrl) {
-        URL.revokeObjectURL(revokedUrl);
-      }
-    };
-  }, []);
-
-  // Prime mobile AudioContext with a 0.5s silent buffer so phone speaker/Bluetooth hardware wakes up cleanly
-  const primeAudioContextHardware = useCallback(async () => {
+  const tryPlayAudio = useCallback(async () => {
+    const audio = audioRef.current;
+    if (!audio) return;
     try {
-      const AudioContextClass =
-        window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AudioContextClass) return;
-
-      if (!audioCtxRef.current) {
-        audioCtxRef.current = new AudioContextClass();
-      }
-      const ctx = audioCtxRef.current;
-      if (ctx.state === 'suspended') {
-        await ctx.resume();
-      }
-
-      // Play a 0.5s silent warm-up buffer through the AudioContext to wake mobile audio hardware
-      const silentBuffer = ctx.createBuffer(1, Math.max(1, Math.floor(ctx.sampleRate * 0.5)), ctx.sampleRate);
-      const source = ctx.createBufferSource();
-      source.buffer = silentBuffer;
-      source.connect(ctx.destination);
-      source.start(0);
+      audio.loop = true;
+      await audio.play();
+      setIsPlaying(true);
+      hasAutoStartedRef.current = true;
     } catch {
-      // Ignore if AudioContext is restricted
+      // Browser blocked unmuted autoplay before first gesture; handled by gesture listener
     }
   }, []);
 
-  const startSongFromBeginningOrResume = useCallback(
-    async (forceFromStart = false) => {
-      const audio = audioRef.current;
-      if (!audio) return false;
-
-      // Wake up mobile AudioContext hardware pipeline without breaking synchronous user-gesture activation
-      void primeAudioContextHardware();
-
-      audio.loop = true;
-      audio.muted = false;
-      audio.volume = 1;
-
-      const isFirstStart = !hasStartedFromZeroRef.current || forceFromStart;
-      if (isFirstStart) {
-        try {
-          audio.currentTime = 0;
-        } catch {
-          // Ignore if metadata not yet loaded
-        }
-      }
-
-      try {
-        const playPromise = audio.play();
-        if (playPromise !== undefined) {
-          await playPromise;
-        }
-        // Force an unconditional currentTime = 0 reset immediately after the first successful play Promise resolves
-        // so the mobile browser's audio decoder never skips ahead while waiting for user interaction
-        if (isFirstStart) {
-          try {
-            audio.currentTime = 0;
-          } catch {
-            // Ignore
-          }
-        }
-        hasStartedFromZeroRef.current = true;
-        lastStartTimestampRef.current = Date.now();
-        setIsPlaying(true);
-        setNeedsMobileTap(false);
-        return true;
-      } catch {
-        return false;
-      }
-    },
-    [primeAudioContextHardware]
-  );
-
   useEffect(() => {
-    let mounted = true;
+    if (!isEmbedded) {
+      tryPlayAudio();
+    }
 
-    // Attempt immediate autoplay on page load
-    startSongFromBeginningOrResume(true).then((started) => {
-      if (mounted && !started) {
-        // Mobile browser blocked unmuted autoplay before first touch — show 1-tap instant entrance veil
-        setNeedsMobileTap(true);
-      }
-    });
-
-    const handleInstantUnlock = (e: Event) => {
-      const target = e.target as HTMLElement | null;
-      if (target && target.closest('[data-song-toggle="true"]')) {
-        return;
-      }
-
-      if (!hasStartedFromZeroRef.current) {
-        startSongFromBeginningOrResume(true);
+    const handleFirstInteraction = () => {
+      if (!hasAutoStartedRef.current && audioRef.current && audioRef.current.paused) {
+        audioRef.current
+          .play()
+          .then(() => {
+            setIsPlaying(true);
+            hasAutoStartedRef.current = true;
+          })
+          .catch(() => {});
       }
     };
 
-    // Listen in capture phase on every touch/pointer/click event so the first touch anywhere starts the song at 0.00s
-    window.addEventListener('touchstart', handleInstantUnlock, { capture: true, passive: true });
-    window.addEventListener('pointerdown', handleInstantUnlock, { capture: true, passive: true });
-    window.addEventListener('touchend', handleInstantUnlock, { capture: true, passive: true });
-    window.addEventListener('click', handleInstantUnlock, { capture: true, passive: true });
-    window.addEventListener('keydown', handleInstantUnlock, { capture: true });
+    window.addEventListener('pointerdown', handleFirstInteraction, { once: true });
+    window.addEventListener('keydown', handleFirstInteraction, { once: true });
 
     return () => {
-      mounted = false;
-      window.removeEventListener('touchstart', handleInstantUnlock, { capture: true });
-      window.removeEventListener('pointerdown', handleInstantUnlock, { capture: true });
-      window.removeEventListener('touchend', handleInstantUnlock, { capture: true });
-      window.removeEventListener('click', handleInstantUnlock, { capture: true });
-      window.removeEventListener('keydown', handleInstantUnlock, { capture: true });
+      window.removeEventListener('pointerdown', handleFirstInteraction);
+      window.removeEventListener('keydown', handleFirstInteraction);
     };
-  }, [startSongFromBeginningOrResume]);
+  }, [tryPlayAudio, isEmbedded]);
 
   const handleTogglePlay = async () => {
     const audio = audioRef.current;
     if (!audio) return;
-
-    // Prevent accidental immediate pause if touchstart just unlocked the song moments ago
-    if (!audio.paused && Date.now() - lastStartTimestampRef.current < 600) {
-      setIsPlaying(true);
-      setNeedsMobileTap(false);
-      return;
-    }
-
+    hasAutoStartedRef.current = true;
     if (audio.paused) {
-      await startSongFromBeginningOrResume(!hasStartedFromZeroRef.current);
+      try {
+        await audio.play();
+        setIsPlaying(true);
+      } catch {
+        setIsPlaying(false);
+      }
     } else {
       audio.pause();
       setIsPlaying(false);
@@ -202,63 +86,20 @@ export default function App() {
       {/* Slow, Gentle Falling Velvet Rose Petals Canvas */}
       <FallingPetalsCanvas burstKey={petalBurstKey} />
 
-      {/* Instant 1-Tap Romantic Welcome Veil when Mobile Browser Requires a Touch to Start Audio */}
-      {needsMobileTap && !isPlaying && (
-        <div
-          role="button"
-          tabIndex={0}
-          aria-label="Tap anywhere to open your Valentine and start our song"
-          onTouchStart={() => {
-            startSongFromBeginningOrResume(true);
-            triggerPetalShower();
-          }}
-          onPointerDown={() => {
-            startSongFromBeginningOrResume(true);
-            triggerPetalShower();
-          }}
-          onClick={() => {
-            startSongFromBeginningOrResume(true);
-            triggerPetalShower();
-          }}
-          className="fixed inset-0 z-50 bg-[#120103]/85 backdrop-blur-md flex flex-col items-center justify-center px-6 text-center cursor-pointer select-none animate-fade-in"
-        >
-          <div className="max-w-xs w-full p-7 rounded-3xl bg-[#1B0306]/90 border border-[#D59B8D]/35 shadow-[0_0_80px_rgba(168,19,35,0.55)] flex flex-col items-center space-y-4">
-            <div className="w-14 h-14 rounded-full bg-[#D59B8D]/15 border border-[#D59B8D]/40 flex items-center justify-center animate-pulse">
-              <Heart className="w-6 h-6 text-[#D59B8D] fill-[#D59B8D]" />
-            </div>
-            <p className="text-[10px] tracking-[0.28em] uppercase text-[#D59B8D]">
-              11 : 11 · FOR MY FIANCÉE
-            </p>
-            <h2 className="font-editorial text-3xl text-[#EFE0DA] font-normal">
-              Happy <span className="italic text-[#D59B8D]">Valentine’s</span> Day
-            </h2>
-            <span className="mt-2 px-6 py-2.5 rounded-full bg-[#D59B8D] text-[#140204] text-[10px] font-semibold tracking-[0.18em] uppercase shadow-lg">
-              TAP ANYWHERE TO OPEN ♥
-            </span>
-          </div>
-        </div>
-      )}
-
-      {/* Persistent Audio Element (No autoPlay attribute so browser never advances currentTime silently before unlock) */}
+      {/* Persistent Audio Element (auto-plays standalone; gesture-started when embedded in store preview) */}
       <audio
         ref={audioRef}
         src={AUDIO_SRC}
+        autoPlay={!isEmbedded}
         loop
-        playsInline
         preload="auto"
-        onPlay={() => {
-          setIsPlaying(true);
-          setNeedsMobileTap(false);
-        }}
+        onPlay={() => setIsPlaying(true)}
         onPause={() => setIsPlaying(false)}
         onEnded={(e) => {
           e.currentTarget.currentTime = 0;
           e.currentTarget.play().catch(() => {});
         }}
-      >
-        <source src={AUDIO_SRC} type="audio/mpeg" />
-        <source src={AUDIO_FALLBACK_SRC} type="audio/mpeg" />
-      </audio>
+      />
 
       <main className="flex-1">
         {/* SECTION 1: Obsidian-Crimson Editorial Hero Matching image.png & image_b9f591f3.png */}
@@ -329,7 +170,6 @@ export default function App() {
             <div className="flex items-center shrink-0">
               <button
                 type="button"
-                data-song-toggle="true"
                 onClick={() => {
                   handleTogglePlay();
                   triggerPetalShower();
@@ -390,7 +230,7 @@ export default function App() {
                 onClick={() => {
                   triggerPetalShower();
                   if (audioRef.current && audioRef.current.paused) {
-                    startSongFromBeginningOrResume(!hasStartedFromZeroRef.current);
+                    handleTogglePlay();
                   }
                 }}
                 className="min-h-[42px] px-7 py-2.5 rounded-full bg-[#C89486] hover:bg-[#D59B8D] text-[#1D0306] text-[10px] sm:text-[11px] font-medium tracking-[0.16em] uppercase transition-transform active:scale-95 flex items-center gap-4 whitespace-nowrap shrink-0 shadow-xl"
@@ -466,7 +306,7 @@ export default function App() {
                 setRibbonUntied((prev) => !prev);
                 triggerPetalShower();
                 if (audioRef.current && audioRef.current.paused) {
-                  startSongFromBeginningOrResume(!hasStartedFromZeroRef.current);
+                  handleTogglePlay();
                 }
               }}
               aria-label="Untie the 11/11 crimson satin Valentine ribbon"
@@ -513,24 +353,14 @@ export default function App() {
           <Flower2 className="w-3.5 h-3.5 text-[#D59B8D]" />
           <span className="text-[9px] tracking-wider uppercase mt-0.5">Her Roses</span>
         </a>
-        <button
-          type="button"
-          data-song-toggle="true"
-          onClick={() => {
-            handleTogglePlay();
-            triggerPetalShower();
-          }}
-          className="min-h-[44px] flex flex-col items-center justify-center text-[#D59B8D] hover:text-[#EFE0DA] transition-colors cursor-pointer"
+        <a
+          href="#petals"
+          onClick={triggerPetalShower}
+          className="min-h-[44px] flex flex-col items-center justify-center text-[#D59B8D] hover:text-[#EFE0DA] transition-colors"
         >
-          {isPlaying ? (
-            <Pause className="w-3.5 h-3.5 text-[#EFE0DA]" />
-          ) : (
-            <Music className="w-3.5 h-3.5 text-[#D59B8D]" />
-          )}
-          <span className="text-[9px] tracking-wider uppercase mt-0.5">
-            {isPlaying ? 'Pause Song' : 'Our Song'}
-          </span>
-        </button>
+          <Music className="w-3.5 h-3.5 text-[#D59B8D]" />
+          <span className="text-[9px] tracking-wider uppercase mt-0.5">Our Song</span>
+        </a>
         <a
           href="#story"
           onClick={triggerPetalShower}

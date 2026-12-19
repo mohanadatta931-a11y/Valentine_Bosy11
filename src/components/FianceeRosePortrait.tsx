@@ -102,13 +102,12 @@ export const FianceeRosePortrait: React.FC = () => {
         aria-hidden="true"
       />
 
-      {/* 2. Glowing Circular Crimson Frame Holding Her Untouched Transparent Portrait */}
+      {/* 2. Glowing Circular Crimson Frame Holding Her Transparent Cutout Portrait */}
       <div className="relative w-[280px] h-[280px] sm:w-[390px] sm:h-[390px] lg:w-[430px] lg:h-[430px] rounded-full bg-[radial-gradient(circle_at_50%_38%,#6B0A15_0%,#3E050B_58%,#180204_100%)] border border-[#DFB4A8]/15 shadow-[0_0_90px_rgba(122,12,24,0.45)] overflow-hidden">
-        {/* Untouched Photoroom Transparent PNG of His Fiancée (Zero Pixel Manipulation) */}
         <img
           src={VISUAL_ASSETS.FIANCEE_PHOTO}
           alt="My Fiancée on Valentine's Day 11/11"
-          className="absolute bottom-[-7%] left-1/2 -translate-x-[57.2%] w-[228%] max-w-none h-auto pointer-events-none drop-shadow-[0_14px_28px_rgba(0,0,0,0.68)]"
+          className="absolute bottom-[-10%] left-1/2 -translate-x-1/2 w-[72%] max-w-none h-auto pointer-events-none drop-shadow-[0_14px_28px_rgba(0,0,0,0.68)]"
         />
 
         {/* Subtle Warm Inner Vignette at the Very Bottom where Roses Meet Her Waist */}
