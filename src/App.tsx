@@ -20,6 +20,9 @@ export default function App() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const hasAutoStartedRef = useRef<boolean>(false);
   const isEmbedded = typeof window !== 'undefined' && window.self !== window.top;
+  const wantsAutoplay =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('autoplay') === '1';
 
   const tryPlayAudio = useCallback(async () => {
     const audio = audioRef.current;
@@ -35,7 +38,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!isEmbedded) {
+    if (!isEmbedded || wantsAutoplay) {
       tryPlayAudio();
     }
 
@@ -58,7 +61,7 @@ export default function App() {
       window.removeEventListener('pointerdown', handleFirstInteraction);
       window.removeEventListener('keydown', handleFirstInteraction);
     };
-  }, [tryPlayAudio, isEmbedded]);
+  }, [tryPlayAudio, isEmbedded, wantsAutoplay]);
 
   const handleTogglePlay = async () => {
     const audio = audioRef.current;
